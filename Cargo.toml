@@ -1,6 +1,6 @@
 [package]
 name = "offhand"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 rust-version = "1.87"
 description = "Let AI agents work in Windows apps in the background while your mouse and keyboard stay yours"

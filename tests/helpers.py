@@ -9,6 +9,8 @@ BIN = ROOT / "target/release"
 OH = str(BIN / "oh.exe")
 ENV = {**os.environ, "OFFHAND_LANG": os.environ.get("OFFHAND_LANG", "en")}
 RUN = 0x8000 + 15
+# Sizes from src/panel/ui.rs
+MARGIN, HEAD, ROW, BAR, CAP, ITEM, LIST = 24, 52, 64, 58, 34, 46, 253
 
 
 def oh(*args, ok=True):
@@ -55,6 +57,31 @@ def mouse():
     return p.x, p.y
 
 
+def aside(*windows):
+    """Move test windows to another monitor, away from where the user works."""
+    found = []
+
+    @WINFUNCTYPE(wt.BOOL, wt.HMONITOR, wt.HDC, ct.POINTER(wt.RECT), wt.LPARAM)
+    def visit(_, dc, r, param):
+        r = r.contents
+        found.append((r.left, r.top, r.right - r.left, r.bottom - r.top))
+        return True
+
+    u.EnumDisplayMonitors(None, None, visit, 0)
+    wide, high = u.GetSystemMetrics(0), u.GetSystemMetrics(1)
+    other = [m for m in found if m[:2] != (0, 0) and m[2] >= wide and m[3] >= high]
+    if other:
+        for h in windows:
+            a = area(h)
+            u.SetWindowPos(wt.HWND(h), None, a[0] + other[0][0], a[1] + other[0][1], 0, 0, 0x15)
+
+
+def pin(*windows):
+    """Keep test windows above the ones the user works in; the last one is on top."""
+    for h in windows:
+        u.SetWindowPos(wt.HWND(h), wt.HWND(-1), 0, 0, 0, 0, 0x13)
+
+
 def markers():
     found = []
 
@@ -84,6 +111,11 @@ def shot(h, name, grow=0):
     a = area(h)
     box = (a[0] - grow, a[1] - grow, a[2] + grow, a[3] + grow)
     ImageGrab.grab(box, include_layered_windows=True, all_screens=True).save(ROOT / f"target/{name}.png")
+
+
+def bar(rows, drawer=60):
+    """The wide button at the bottom. A closed drawer leaves the line about the separate desktop."""
+    return MARGIN + 60, MARGIN + HEAD + rows * ROW + drawer + BAR / 2 - 2
 
 
 def press(h, x, y):

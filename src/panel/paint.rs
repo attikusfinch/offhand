@@ -13,7 +13,7 @@ use windows::{
         UI::WindowsAndMessaging::*,
     },
 };
-use windows_numerics::Vector2;
+use windows_numerics::{Matrix3x2, Vector2};
 fn pt(x: f32, y: f32) -> Vector2 {
     Vector2 { X: x, Y: y }
 }
@@ -37,8 +37,80 @@ fn area(x: f32, y: f32, w: f32, h: f32) -> D2D_RECT_F {
 pub enum Font {
     Text,
     Bold,
-    /// Glyphs from the icon font that ships with Windows.
-    Icon,
+}
+/// Line icons with round ends, drawn on a 24 by 24 grid.
+#[derive(Clone, Copy)]
+pub enum Mark {
+    Close,
+    Minus,
+    Plus,
+    Check,
+    Up,
+    Right,
+    Back,
+    Undo,
+    History,
+    Screen,
+    Pause,
+    Play,
+}
+/// Points of an arc, in degrees clockwise from the right.
+fn arc(x: f32, y: f32, r: f32, from: f32, to: f32) -> impl Iterator<Item = (f32, f32)> {
+    (0..=24).map(move |i| {
+        let a = (from + (to - from) * i as f32 / 24.).to_radians();
+        (x + r * a.cos(), y + r * a.sin())
+    })
+}
+impl Mark {
+    fn lines(self) -> Vec<Vec<(f32, f32)>> {
+        match self {
+            Mark::Close => vec![vec![(6., 6.), (18., 18.)], vec![(18., 6.), (6., 18.)]],
+            Mark::Minus => vec![vec![(6., 12.), (18., 12.)]],
+            Mark::Plus => vec![vec![(5., 12.), (19., 12.)], vec![(12., 5.), (12., 19.)]],
+            Mark::Check => vec![vec![(4.5, 12.5), (9.5, 17.5), (19.5, 7.)]],
+            Mark::Up => vec![vec![(6., 15.), (12., 9.), (18., 15.)]],
+            Mark::Right => vec![vec![(9., 6.), (15., 12.), (9., 18.)]],
+            Mark::Back => vec![
+                vec![(19., 12.), (5., 12.)],
+                vec![(11., 6.), (5., 12.), (11., 18.)],
+            ],
+            Mark::Undo => {
+                let mut turn = vec![(4., 9.)];
+                turn.extend(arc(14.5, 14.5, 5.5, -90., 90.));
+                turn.push((11., 20.));
+                vec![vec![(9., 14.), (4., 9.), (9., 4.)], turn]
+            }
+            Mark::History => {
+                let mut turn: Vec<_> = arc(12., 12., 9., 180., -137.).collect();
+                turn.push((3., 8.));
+                vec![
+                    turn,
+                    vec![(3., 3.), (3., 8.), (8., 8.)],
+                    vec![(12., 7.), (12., 12.), (15.5, 14.)],
+                ]
+            }
+            Mark::Screen => {
+                let corners = [
+                    (19., 6., -90.),
+                    (19., 14., 0.),
+                    (5., 14., 90.),
+                    (5., 6., 180.),
+                ];
+                let mut frame: Vec<_> = corners
+                    .iter()
+                    .flat_map(|&(x, y, a)| arc(x, y, 3., a, a + 90.))
+                    .collect();
+                frame.push(frame[0]);
+                vec![
+                    frame,
+                    vec![(8., 21.), (16., 21.)],
+                    vec![(12., 17.), (12., 21.)],
+                ]
+            }
+            Mark::Pause => vec![vec![(8., 6.5), (8., 17.5)], vec![(16., 6.5), (16., 17.5)]],
+            Mark::Play => vec![vec![(8.5, 6.5), (17.5, 12.), (8.5, 17.5), (8.5, 6.5)]],
+        }
+    }
 }
 pub struct Canvas {
     fac: ID2D1Factory,
@@ -94,7 +166,7 @@ impl Canvas {
                 .is_some_and(|f| f.FindFamilyName(name, &mut i, &mut found).is_ok())
                 && found.as_bool()
         };
-        let modern = has(w!("Segoe UI Variable Text")) && has(w!("Segoe Fluent Icons"));
+        let modern = has(w!("Segoe UI Variable Text"));
         let size = SIZE {
             cx: (w * s).ceil() as i32,
             cy: (h * s).ceil() as i32,
@@ -188,8 +260,18 @@ impl Canvas {
         )
     }
     #[allow(clippy::too_many_arguments)]
-    pub unsafe fn stroke(&self, x: f32, y: f32, w: f32, h: f32, r: f32, c: u32, width: f32) {
-        self.brush.SetColor(&rgba(c, 1.));
+    pub unsafe fn stroke(
+        &self,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        r: f32,
+        c: u32,
+        width: f32,
+        a: f32,
+    ) {
+        self.brush.SetColor(&rgba(c, a));
         self.rt.DrawRoundedRectangle(
             &D2D1_ROUNDED_RECT {
                 rect: area(x, y, w, h),
@@ -249,16 +331,64 @@ impl Canvas {
         self.rt.FillGeometry(&path, &self.brush, None);
         Ok(())
     }
-    pub unsafe fn image(&self, i: &IWICBitmapSource, x: f32, y: f32, size: f32, a: f32) {
-        if let Ok(b) = self.rt.CreateBitmapFromWicBitmap(i, None) {
-            self.rt.DrawBitmap(
-                &b,
-                Some(&area(x, y, size, size)),
-                a,
-                D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
-                None,
-            );
+    /// An agent in person: a chubby pointer of the other hand, with eyes.
+    /// The box is size by size, its center at x, y.
+    #[allow(clippy::too_many_arguments)]
+    pub unsafe fn buddy(&self, x: f32, y: f32, size: f32, c: u32, a: f32, rim: f32) -> Result<()> {
+        let k = size / 24.;
+        let path = self.fac.CreatePathGeometry()?;
+        let sink = path.Open()?;
+        let p = |px: f32, py: f32| pt(x + (10. - px) * k, y + (py - 10.) * k);
+        sink.BeginFigure(p(2.6, 2.6), D2D1_FIGURE_BEGIN_FILLED);
+        for (px, py) in [(7.4, 18.6), (10.6, 11.6), (18.4, 7.8)] {
+            sink.AddLine(p(px, py))
         }
+        sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+        sink.Close()?;
+        if rim > 0. {
+            self.brush.SetColor(&rgba(0xffffff, a));
+            let width = 6.4 * k + rim * 2.;
+            self.rt.DrawGeometry(&path, &self.brush, width, &self.round);
+        }
+        self.brush.SetColor(&rgba(c, a));
+        self.rt
+            .DrawGeometry(&path, &self.brush, 6.4 * k, &self.round);
+        self.rt.FillGeometry(&path, &self.brush, None);
+        for (px, py) in [(5.6, 7.6), (9.6, 6.6)] {
+            let e = p(px, py);
+            let (w, h) = (2. * k, 4. * k);
+            self.fill(e.X - w / 2., e.Y - h / 2., w, h, w / 2., 0xffffff, a);
+        }
+        Ok(())
+    }
+    /// A picture with rounded corners, so square icons match the rest.
+    pub unsafe fn image(&self, i: &IWICBitmapSource, x: f32, y: f32, size: f32, a: f32) {
+        let draw = || -> Result<()> {
+            let b = self.rt.CreateBitmapFromWicBitmap(i, None)?;
+            let real = b.GetSize();
+            let brush = self.rt.CreateBitmapBrush(&b, None, None)?;
+            brush.SetInterpolationMode(D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+            brush.SetOpacity(a);
+            brush.SetTransform(&Matrix3x2 {
+                M11: size / real.width,
+                M12: 0.,
+                M21: 0.,
+                M22: size / real.height,
+                M31: x,
+                M32: y,
+            });
+            let r = size * 0.28;
+            self.rt.FillRoundedRectangle(
+                &D2D1_ROUNDED_RECT {
+                    rect: area(x, y, size, size),
+                    radiusX: r,
+                    radiusY: r,
+                },
+                &brush,
+            );
+            Ok(())
+        };
+        let _ = draw();
     }
     unsafe fn layout(&self, font: Font, size: f32, w: f32, t: &str) -> Result<IDWriteTextLayout> {
         let (family, weight) = match (font, self.modern) {
@@ -266,8 +396,6 @@ impl Canvas {
             (Font::Bold, true) => (w!("Segoe UI Variable Text"), DWRITE_FONT_WEIGHT_SEMI_BOLD),
             (Font::Text, false) => (w!("Segoe UI"), DWRITE_FONT_WEIGHT_NORMAL),
             (Font::Bold, false) => (w!("Segoe UI"), DWRITE_FONT_WEIGHT_SEMI_BOLD),
-            (Font::Icon, true) => (w!("Segoe Fluent Icons"), DWRITE_FONT_WEIGHT_NORMAL),
-            (Font::Icon, false) => (w!("Segoe MDL2 Assets"), DWRITE_FONT_WEIGHT_NORMAL),
         };
         let f = self.dw.CreateTextFormat(
             family,
@@ -307,17 +435,50 @@ impl Canvas {
         self.rt
             .DrawTextLayout(pt(x, y - 20.), &l, &self.brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
     }
-    pub unsafe fn glyph(&self, x: f32, y: f32, size: f32, c: u32, t: &str) {
-        if let Ok(l) = self.layout(Font::Icon, size, 40., t) {
-            let _ = l.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-            let _ = l.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+    /// Several lines from y down, wrapped at w.
+    /// Returns their height.
+    pub unsafe fn note(&self, x: f32, y: f32, w: f32, size: f32, c: u32, t: &str) -> f32 {
+        let Ok(l) = self.layout(Font::Text, size, w, t) else {
+            return 0.;
+        };
+        let _ = l.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+        let _ = l.SetMaxHeight(400.);
+        self.brush.SetColor(&rgba(c, 1.));
+        self.rt
+            .DrawTextLayout(pt(x, y), &l, &self.brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
+        let mut m = DWRITE_TEXT_METRICS::default();
+        let _ = l.GetMetrics(&mut m);
+        m.height
+    }
+    /// An icon in a box of the given size, its center at x, y.
+    pub unsafe fn mark(&self, x: f32, y: f32, size: f32, c: u32, mark: Mark) {
+        let k = size / 24.;
+        let draw = || -> Result<()> {
+            let path = self.fac.CreatePathGeometry()?;
+            let sink = path.Open()?;
+            for line in mark.lines() {
+                let mut points = line
+                    .iter()
+                    .map(|p| pt(x + (p.0 - 12.) * k, y + (p.1 - 12.) * k));
+                if let Some(p) = points.next() {
+                    sink.BeginFigure(p, D2D1_FIGURE_BEGIN_FILLED);
+                    points.for_each(|p| sink.AddLine(p));
+                    sink.EndFigure(D2D1_FIGURE_END_OPEN);
+                }
+            }
+            sink.Close()?;
             self.brush.SetColor(&rgba(c, 1.));
-            self.rt.DrawTextLayout(
-                pt(x - 20., y - 20.),
-                &l,
-                &self.brush,
-                D2D1_DRAW_TEXT_OPTIONS_NONE,
-            );
-        }
+            let width = match mark {
+                Mark::Pause => 4.6 * k,
+                Mark::Play => 4. * k,
+                _ => 1.6,
+            };
+            if let Mark::Play = mark {
+                self.rt.FillGeometry(&path, &self.brush, None);
+            }
+            self.rt.DrawGeometry(&path, &self.brush, width, &self.round);
+            Ok(())
+        };
+        let _ = draw();
     }
 }

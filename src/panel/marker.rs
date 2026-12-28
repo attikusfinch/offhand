@@ -47,6 +47,11 @@ impl Marker {
             stable: Cell::new(None),
         })
     }
+    /// Above the target again, even when that one is always on top too.
+    pub unsafe fn raise(&self) {
+        let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+        let _ = SetWindowPos(self.h, Some(HWND_TOPMOST), 0, 0, 0, 0, flags);
+    }
     pub unsafe fn draw(&self) -> Result<()> {
         let t = self.start.elapsed().as_secs_f32();
         let k = 1. - (1. - t / self.travel.max(0.001)).clamp(0., 1.).powi(3);
@@ -88,8 +93,8 @@ impl Marker {
             || r.bottom - p.y < (55. * self.scale) as i32;
         let x = if left { width + 22. } else { 32. };
         let y = if up { 54. } else { 31. };
-        let bx = if left { 2. } else { x + 6. };
-        let by = if up { y - 48. } else { y + 18. };
+        let bx = if left { 2. } else { x + 5. };
+        let by = if up { y - 36. } else { y + 14. };
         if self.done && t < self.travel + 0.6 {
             let f = ((t - self.travel) / 0.6).clamp(0., 1.);
             c.ring(x, y, 5. + f * 22., col, 1. - f);
@@ -101,13 +106,13 @@ impl Marker {
                 by + 2. - d,
                 width + d * 2.,
                 24. + d * 2.,
-                8. + d,
+                12. + d,
                 0x0a1224,
                 0.06,
             );
         }
-        c.fill(bx - 1.5, by - 1.5, width + 3., 27., 9.5, 0xffffff, 1.);
-        c.fill(bx, by, width, 24., 8., col, 1.);
+        c.fill(bx - 1.5, by - 1.5, width + 3., 27., 13.5, 0xffffff, 1.);
+        c.fill(bx, by, width, 24., 12., col, 1.);
         c.text(
             bx + 9.,
             by + 12.,
@@ -126,7 +131,10 @@ impl Marker {
             0xffffff,
             verb,
         );
-        c.pointer(x, y, 22., true, col, 1., 1.8)?;
+        // The place of the action is the very tip of the nose.
+        const SIZE: f32 = 29.;
+        let nose = SIZE / 24. * 9.7;
+        c.buddy(x - nose, y + nose, SIZE, col, 1., 2.)?;
         c.show(
             self.h,
             POINT {

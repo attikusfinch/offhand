@@ -1,72 +1,83 @@
-"""Draws the Offhand mark: your pointer and its mirror image, the other hand.
+"""Draws the Offhand mark: an agent, a chubby pointer of the other hand with eyes.
 
 Writes assets/offhand.ico, assets/offhand.png and assets/offhand.svg. Needs Pillow.
 """
+import math
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFilter
 
 OUT = Path(__file__).resolve().parents[1] / "assets"
-TOP, BOTTOM = (82, 126, 255), (30, 60, 208)
-WHITE, WARM = (255, 255, 255), (255, 190, 112)
-SHAPE = [(1, 1), (6.6, 19), (9.9, 11), (18.2, 7.6)]
+TOP, BOTTOM = (255, 120, 130), (232, 58, 92)
+LIGHT, SHADE, INK, DEEP = (255, 255, 255), (255, 232, 236), (22, 23, 26), (110, 0, 30)
+N = 1024
+# The same body as Canvas::buddy in src/panel/paint.rs, on a 24 unit grid and not mirrored yet.
+BODY = [(2.6, 2.6), (7.4, 18.6), (10.6, 11.6), (18.4, 7.8)]
+EYES = [(5.7, 7.5), (9.9, 6.5)]
+ROUND, EYE = 2.9, (2.1, 4.2)
 
 
-def arrow(x, y, k, mirrored):
-    side = -k if mirrored else k
-    return [(x + px * side, y + py * k) for px, py in SHAPE]
+def place(x, y, k):
+    """Mirrored and centered, a touch up and to the right, where the pointer looks."""
+    return N / 2 + (10.5 - x + 0.5) * k, N / 2 + (y - 10.6 - 0.5) * k
 
 
-def layout(small):
-    """Tip and scale of both pointers on a 100 unit square. Small sizes get larger ones."""
-    return ((13, 12, 2.95), (89, 48, 2.05), 6) if small else ((21, 18, 2.6), (82, 49, 1.85), 6)
+def gradient(a, b):
+    ramp = Image.linear_gradient("L").resize((N, N))
+    return Image.composite(Image.new("RGB", (N, N), b), Image.new("RGB", (N, N), a), ramp)
 
 
-def soft_polygon(size, points, width):
-    m = Image.new("L", (size, size))
-    d = ImageDraw.Draw(m)
-    d.polygon(points, fill=255)
-    r = width / 2
-    for a, b in zip(points, points[1:] + points[:1]):
-        d.line([a, b], fill=255, width=round(width))
-        d.ellipse([a[0] - r, a[1] - r, a[0] + r, a[1] + r], fill=255)
-    return m
+def tile(pad):
+    """A square with continuous corners."""
+    a, points = N / 2 - pad, []
+    for i in range(720):
+        c, s = math.cos(math.radians(i / 2)), math.sin(math.radians(i / 2))
+        points.append([N / 2 + a * math.copysign(abs(v) ** 0.4, v) for v in (c, s)])
+    m = Image.new("L", (N, N))
+    ImageDraw.Draw(m).polygon([tuple(p) for p in points], fill=255)
+    return m.filter(ImageFilter.GaussianBlur(1))
 
 
 def draw(size):
-    n = size * 8 if size < 256 else size * 4
-    u = n / 100
-    grad = Image.linear_gradient("L").resize((n, n))
-    back = Image.composite(Image.new("RGB", (n, n), BOTTOM), Image.new("RGB", (n, n), TOP), grad)
-    mask = Image.new("L", (n, n))
-    pad = 0 if size <= 24 else 3 * u
-    ImageDraw.Draw(mask).rounded_rectangle([pad, pad, n - 1 - pad, n - 1 - pad], radius=24 * u, fill=255)
-    a, b, stroke = layout(size <= 32)
-    left = soft_polygon(n, [(x * u, y * u) for x, y in arrow(*a, False)], stroke * u)
-    right = soft_polygon(n, [(x * u, y * u) for x, y in arrow(*b, True)], stroke * u)
-    if size >= 48:
-        shade = Image.new("L", (n, n))
-        for m in (left, right):
-            shade.paste(110, (0, round(2.5 * u)), m)
-        shade = shade.filter(ImageFilter.GaussianBlur(3 * u))
-        back.paste((12, 24, 96), (0, 0), shade)
-    back.paste(WARM, (0, 0), right)
-    back.paste(WHITE, (0, 0), left)
-    out = back.convert("RGBA")
-    out.putalpha(mask)
+    small = size <= 24
+    k = 39 if small else 32
+    m = Image.new("L", (N, N))
+    d = ImageDraw.Draw(m)
+    points, r = [place(x, y, k) for x, y in BODY], ROUND * k
+    d.polygon(points, fill=255)
+    for a, b in zip(points, points[1:] + points[:1]):
+        d.line([a, b], fill=255, width=round(2 * r))
+        d.ellipse([a[0] - r, a[1] - r, a[0] + r, a[1] + r], fill=255)
+    # Softens the inner corner.
+    m = m.filter(ImageFilter.GaussianBlur(k)).point(lambda v: 255 if v > 127 else 0)
+    m = m.filter(ImageFilter.GaussianBlur(1.2))
+    out = gradient(TOP, BOTTOM)
+    if not small:
+        shadow = Image.new("L", (N, N))
+        shadow.paste(70, (0, 26), m)
+        out.paste(DEEP, (0, 0), shadow.filter(ImageFilter.GaussianBlur(34)))
+    out.paste(gradient(LIGHT, SHADE), (0, 0), m)
+    pen = ImageDraw.Draw(out)
+    w, h = (v * k * (1.25 if small else 1) / 2 for v in EYE)
+    for x, y in (place(x, y, k) for x, y in EYES):
+        pen.rounded_rectangle([x - w, y - h, x + w, y + h], radius=w, fill=INK)
+    out = out.convert("RGBA")
+    out.putalpha(tile(0 if small else 30))
     return out.resize((size, size), Image.LANCZOS)
 
 
 def svg():
-    a, b, stroke = layout(False)
-    poly = lambda p: " ".join(f"{x:.2f},{y:.2f}" for x, y in p)
+    k, (w, h) = 32, EYE
     rgb = lambda c: "#%02x%02x%02x" % c
-    return f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" role="img" aria-label="Offhand">
+    body = " ".join("%.0f,%.0f" % place(x, y, k) for x, y in BODY)
+    eyes = "".join(
+        f'<rect x="{x - w * k / 2:.0f}" y="{y - h * k / 2:.0f}" width="{w * k:.0f}" height="{h * k:.0f}" rx="{w * k / 2:.0f}"/>'
+        for x, y in (place(x, y, k) for x, y in EYES)
+    )
+    return f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {N} {N}" role="img" aria-label="Offhand">
   <linearGradient id="g" x2="0" y2="1"><stop stop-color="{rgb(TOP)}"/><stop offset="1" stop-color="{rgb(BOTTOM)}"/></linearGradient>
-  <rect x="3" y="3" width="94" height="94" rx="24" fill="url(#g)"/>
-  <g stroke-width="{stroke}" stroke-linejoin="round">
-    <polygon points="{poly(arrow(*b, True))}" fill="{rgb(WARM)}" stroke="{rgb(WARM)}"/>
-    <polygon points="{poly(arrow(*a, False))}" fill="{rgb(WHITE)}" stroke="{rgb(WHITE)}"/>
-  </g>
+  <rect x="30" y="30" width="964" height="964" rx="250" fill="url(#g)"/>
+  <polygon points="{body}" fill="#fff" stroke="#fff" stroke-width="{ROUND * k * 2:.0f}" stroke-linejoin="round"/>
+  <g fill="{rgb(INK)}">{eyes}</g>
 </svg>
 """
 

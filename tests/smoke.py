@@ -61,6 +61,8 @@ other = sp.Popen(
 try:
     h = wait_for(lambda: find("Panel.1"))
     demo = wait_for(lambda: find("Demo"))
+    aside(demo, h)
+    pin(demo, h)
     item = lambda i: u.GetDlgItem(demo, i)
     start = mouse()
     wait_for(lambda: oh("status")["windows"])
@@ -128,22 +130,21 @@ try:
 
     # Two programs at once. The user allows the second one in the panel.
     second = wait_for(lambda: u.FindWindowW(None, "Offhand test canvas"), 20)
+    aside(second)
+    pin(second, h)
     assert "not allowed" in oh("inspect", "--window", token(second), ok=False)
-    press(h, 14 + 40, 14 + 42 + 48 + 18)
+    press(h, *bar(rows=1))
     time.sleep(0.8)
-    row = visible_windows().index(second)
-    top = 14 + 42 + 48 + 40 + 5
-    if row > 6:
-        for _ in range(row):
-            u.SendMessageW(h, 0x20A, (-120 & 0xFFFF) << 16, 0)
+    choices = visible_windows()
+    row, scroll = choices.index(second), 0
+    if row > 4:
+        u.SendMessageW(h, 0x20A, (-120 * 200 & 0xFFFF) << 16, 0)
         time.sleep(0.4)
-        total = len(visible_windows())
-        row = row - max(0, total - 7)
-        row = max(row, 0)
-    press(h, 14 + 60, top + row * 34 + 17)
+        scroll = max(0, len(choices) * ITEM - LIST)
+    press(h, MARGIN + 60, MARGIN + HEAD + CAP + 4 + row * ITEM - scroll + ITEM / 2)
     allowed = {i["window"] for i in oh("status")["windows"]}
     assert allowed == {w, token(second)}, allowed
-    press(h, 14 + 40, 14 + 42 + 96 + 18)
+    press(h, *bar(rows=0, drawer=CAP + min(len(choices) * ITEM, LIST) + 12))
     assert "Pass window" in oh("inspect", ok=False)
     s = call("oh_snapshot", window=token(second), image=False, filter="green meadow")
     word = s["text"][0]

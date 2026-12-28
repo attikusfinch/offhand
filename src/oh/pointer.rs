@@ -79,6 +79,48 @@ unsafe fn send(list: &[INPUT]) -> Result<()> {
         Err(Error::from_thread())
     }
 }
+/// An open classic menu follows the real mouse and ignores posted clicks.
+/// So the item is selected in the menu itself and confirmed with Enter.
+unsafe fn pick(menu: HWND, p: POINT) -> Result<()> {
+    const MN_GETHMENU: u32 = 0x1e1;
+    const MN_SELECTITEM: u32 = 0x1e5;
+    const MN_BUTTONDOWN: u32 = 0x1ed;
+    const MN_BUTTONUP: u32 = 0x1ef;
+    let ask = |msg, i| crate::engine::ask_window(menu, msg, i, 0);
+    let handle = ask(MN_GETHMENU, 0)?;
+    let list = HMENU(handle as _);
+    let i = MenuItemFromPoint(None, list, p);
+    if i < 0 {
+        return Err(Error::new(E_INVALIDARG, "there is no menu item here"));
+    }
+    if GetMenuState(list, i as u32, MF_BYPOSITION) & (MF_GRAYED | MF_DISABLED).0 != 0 {
+        return Err(Error::new(E_INVALIDARG, "this menu item is unavailable"));
+    }
+    let opens_more = !GetSubMenu(list, i).is_invalid();
+    // A menu that opened while the user held a mouse button waits for its release and
+    // ignores keys. Then the button is pressed and released on the item itself.
+    for keys in [true, false, true, false] {
+        ask(MN_SELECTITEM, i as usize)?;
+        if keys {
+            post(menu, WM_KEYDOWN, VK_RETURN.0 as usize, LPARAM(1))?;
+        } else {
+            post(menu, MN_BUTTONDOWN, i as usize, LPARAM(0))?;
+            post(menu, MN_BUTTONUP, i as usize, LPARAM(0))?;
+        }
+        if opens_more {
+            return Ok(());
+        }
+        for _ in 0..15 {
+            sleep(Duration::from_millis(10));
+            // Windows keeps the closed menu window for the next menu.
+            let open = IsWindowVisible(menu).as_bool() && ask(MN_GETHMENU, 0).ok() == Some(handle);
+            if !open {
+                return Ok(());
+            }
+        }
+    }
+    Err(Error::new(E_FAIL, "the menu did not react"))
+}
 pub unsafe fn press(h: HWND, real: bool, p: POINT, kind: Press) -> Result<()> {
     if real {
         SetCursorPos(p.x, p.y)?;
@@ -97,6 +139,9 @@ pub unsafe fn press(h: HWND, real: bool, p: POINT, kind: Press) -> Result<()> {
         };
     }
     let w = child_at(h, p)?;
+    if kind == Press::Click && class(w) == "#32768" {
+        return pick(w, p);
+    }
     local(w, p, true, |l| {
         post(w, WM_MOUSEMOVE, 0, l)?;
         if kind == Press::Menu {

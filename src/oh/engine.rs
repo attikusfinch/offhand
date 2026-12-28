@@ -427,10 +427,9 @@ impl Engine {
             }
         }
         // Classic menus: Invoke emulates the real mouse, a message to the menu window does not.
-        if e.CurrentClassName()? == "#32768"
-            || (e.CurrentControlType()? == UIA_MenuItemControlTypeId
-                && e.CurrentFrameworkId()? == "Win32")
-        {
+        // An item does not always say that it is classic, but the window under it does.
+        let under = pointer::child_at(self.h, center(e.CurrentBoundingRectangle()?));
+        if e.CurrentClassName()? == "#32768" || under.is_ok_and(|w| class(w) == "#32768") {
             return Ok(None);
         }
         // Invoke makes Chromium activate its window. A click message on the page does not.
@@ -616,7 +615,7 @@ unsafe fn kind_of(w: HWND) -> (String, u32) {
     let style = GetWindowLongPtrW(w, GWL_STYLE) as u32;
     (class(w).to_ascii_lowercase(), style)
 }
-unsafe fn ask_window(w: HWND, msg: u32, a: usize, b: isize) -> Result<usize> {
+pub unsafe fn ask_window(w: HWND, msg: u32, a: usize, b: isize) -> Result<usize> {
     let mut reply = 0;
     let sent = SendMessageTimeoutW(
         w,

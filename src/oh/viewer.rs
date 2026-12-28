@@ -209,7 +209,10 @@ unsafe fn run() -> Result<()> {
         return Err(Error::from_thread());
     }
     let s = GetDpiForSystem() as f32 / 96.;
-    let name = wide(tr("Offhand · сессия агента", "Offhand · agent session"));
+    let name = wide(tr(
+        "Offhand · рабочий стол агента",
+        "Offhand · agent desktop",
+    ));
     let h = CreateWindowExW(
         WS_EX_APPWINDOW,
         VIEWER,

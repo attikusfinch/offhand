@@ -16,7 +16,7 @@ use windows::{
         Foundation::*,
         Graphics::Imaging::IWICBitmapSource,
         System::{
-            Com::*, LibraryLoader::GetModuleHandleW, RemoteDesktop::WTSIsChildSessionsEnabled,
+            Com::*, LibraryLoader::GetModuleHandleW, Registry::*, RemoteDesktop::*,
             SystemInformation::GetLocalTime, Threading::*,
         },
         UI::{
@@ -31,7 +31,7 @@ const NOTICE: u32 = WM_APP + 11;
 const ENABLED: u32 = WM_APP + 12;
 const HISTORY_LIMIT: usize = 200;
 /// Dark enough for white labels, and distinct from each other.
-const COLORS: [u32; 6] = [0x2952e3, 0xa21caf, 0xb45309, 0x0e7490, 0x6d4aff, 0x475569];
+const COLORS: [u32; 6] = [0x2952e3, 0xa21caf, 0x9a4508, 0x0b6480, 0x6d4aff, 0x475569];
 const RED: u32 = 0xc4262e;
 
 /// What one agent did last in one place.
@@ -97,9 +97,8 @@ enum Act {
     Remove(usize),
     Pick,
     Choose(usize),
-    Session,
+    Setup,
     Enable,
-    Demo,
     Undo(usize),
 }
 /// One entry in the list of windows that can be added.
@@ -121,6 +120,8 @@ struct Panel {
     icon_v4: bool,
     motion: bool,
     session: Session,
+    /// The separate desktop is on, but works only after the next sign-in to Windows.
+    sign_in_again: bool,
     notice: Option<(String, bool, Instant)>,
     drawer: Drawer,
     choices: Vec<Choice>,
@@ -435,6 +436,7 @@ impl Panel {
             m.to = to;
             m.start = Instant::now();
             m.verb = verb(s.op);
+            m.raise();
         }
         if let Some(i) = find(&self.markers) {
             let m = &mut self.markers[i];
@@ -452,7 +454,7 @@ impl Panel {
             "closed" | "failed" if self.session != Session::Off => {
                 if self.session == Session::Starting {
                     self.say(
-                        tr("Сессия не запустилась", "The session did not start"),
+                        tr("Рабочий стол не запустился", "The desktop did not start"),
                         true,
                     )
                 }
@@ -465,11 +467,6 @@ impl Panel {
         if self.session != Session::Off {
             return;
         }
-        let mut on = BOOL(0);
-        if !WTSIsChildSessionsEnabled(&mut on).as_bool() || !on.as_bool() {
-            self.open(Drawer::Setup);
-            return;
-        }
         self.drawer = Drawer::Closed;
         if helper().arg("session-host").spawn().is_err() {
             self.say(tr("Не найден oh.exe", "oh.exe is missing"), true);
@@ -480,7 +477,7 @@ impl Panel {
         self.apps.push(App {
             h: HWND::default(),
             pid: 0,
-            name: tr("Отдельная сессия", "Separate session").into(),
+            name: tr("Отдельный рабочий стол", "Separate desktop").into(),
             title: String::new(),
             icon: None,
             size: (1440, 900),
@@ -628,6 +625,38 @@ unsafe fn demo() {
         }
     })
 }
+const SETTINGS: PCWSTR = w!("Software\\Offhand");
+const SIGN_IN: PCWSTR = w!("EnabledDuringSignIn");
+/// When the user signed in to Windows.
+unsafe fn sign_in() -> Option<i64> {
+    let (mut p, mut n) = (PWSTR::null(), 0);
+    WTSQuerySessionInformationW(None, WTS_CURRENT_SESSION, WTSSessionInfo, &mut p, &mut n).ok()?;
+    let time = (n as usize >= size_of::<WTSINFOW>())
+        .then(|| p.0.cast::<WTSINFOW>().read_unaligned().LogonTime);
+    WTSFreeMemory(p.0.cast());
+    time
+}
+/// Windows opens the separate desktop without a password only when the user has signed in
+/// after it was turned on. So the sign-in that turned it on has to end first.
+unsafe fn remember_sign_in() {
+    if let Some(t) = sign_in() {
+        let data = Some(&raw const t as *const _);
+        let _ = RegSetKeyValueW(HKEY_CURRENT_USER, SETTINGS, SIGN_IN, REG_QWORD.0, data, 8);
+    }
+}
+unsafe fn same_sign_in() -> bool {
+    let (mut t, mut n) = (0i64, 8);
+    let read = RegGetValueW(
+        HKEY_CURRENT_USER,
+        SETTINGS,
+        SIGN_IN,
+        RRF_RT_REG_QWORD,
+        None,
+        Some(&raw mut t as *mut _),
+        Some(&mut n),
+    );
+    read.is_ok() && sign_in() == Some(t)
+}
 /// Asks Windows for administrator consent. The user sees the standard prompt.
 fn enable(panel: usize) {
     std::thread::spawn(move || unsafe {
@@ -676,22 +705,15 @@ unsafe fn run(h: HWND, act: Act) {
         Act::Close => {
             let _ = DestroyWindow(h);
         }
-        Act::Demo => demo(),
-        Act::Session => {
-            let started = with(|a| {
-                let on = a.session != Session::Off;
-                if a.drawer == Drawer::Setup {
-                    a.open(Drawer::Setup)
-                } else {
-                    a.start_session()
-                }
-                on
-            });
-            if started {
-                show(SESSION_KEY)
+        Act::Setup => with(|a| a.open(Drawer::Setup)),
+        Act::Enable => {
+            let mut on = BOOL(0);
+            if WTSIsChildSessionsEnabled(&mut on).as_bool() && on.as_bool() {
+                with(|a| a.start_session())
+            } else {
+                enable(h.0 as usize)
             }
         }
-        Act::Enable => enable(h.0 as usize),
         Act::Show(key) => show(key),
         Act::Remove(key) => with(|a| a.remove(key)),
         Act::Choose(key) => with(|a| {
@@ -751,9 +773,14 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESU
         }),
         ENABLED => with(|a| {
             if w.0 == 1 {
-                a.start_session()
+                remember_sign_in();
+                a.sign_in_again = true;
+                a.refresh()
             } else {
-                a.say(tr("Сессии не включены", "Sessions were not enabled"), false);
+                a.say(
+                    tr("Без согласия не получится", "Consent is needed for this"),
+                    false,
+                );
                 a.refresh()
             }
         }),
@@ -913,8 +940,8 @@ fn main() -> Result<()> {
         let h = window(
             PANEL,
             WINDOW_EX_STYLE(0),
-            work.right - (ui::W * s) as i32,
-            work.top,
+            work.right - ((ui::W - ui::GAP) * s) as i32,
+            work.top - (ui::GAP * s) as i32,
         )?;
         let hotkey = RegisterHotKey(
             Some(h),
@@ -935,6 +962,7 @@ fn main() -> Result<()> {
             icon_v4: false,
             motion: motion(),
             session: Session::Off,
+            sign_in_again: same_sign_in(),
             notice: None,
             drawer: Drawer::Closed,
             choices: Vec::new(),

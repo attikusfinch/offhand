@@ -38,7 +38,6 @@ const HELP: &str = "Offhand: background control of the windows chosen in the Off
   oh open APP [ARGS]             in the separate session
   oh call TOOL JSON              any tool with all of its parameters
   oh mcp                         MCP server over stdio
-  oh demo
 
 Options: --agent NAME, --window TOKEN (from status, or \"session\").
 CONTROL is an ID from inspect or an exact unique name.";
@@ -72,7 +71,7 @@ fn tools() -> Value {
         }),json!(["action"])),
         tool("oh_history","Recent actions with numbers. undo shows which ones can be reverted.",json!({}),json!([])),
         tool("oh_undo","Revert a set, toggle or select action by its history number. Refuses if the control has changed since. Undo only your own actions unless the user asks.",json!({"number":n("Number from oh_act or oh_history"),"agent":s("Short cursor label")}),json!(["number"])),
-        tool("oh_open","Open an app, file or address inside the separate session. The user has to start the session in the panel first.",json!({"app":s("Program, path or address"),"args":s("Arguments")}),json!(["app"]))
+        tool("oh_open","Open an app, file or address inside the separate session. The user has to turn on Separate desktop in the Offhand panel first.",json!({"app":s("Program, path or address"),"args":s("Arguments")}),json!(["app"]))
     ])
 }
 
@@ -86,7 +85,8 @@ impl Place {
         match a["window"].as_str().filter(|w| !w.is_empty()) {
             Some("session") if session_allowed() => Ok(Self::Session),
             Some("session") if !paused() => Err(
-                "The separate session is off. The user can start it in the Offhand panel.".into(),
+                "The separate session is off. The user can turn on Separate desktop in the Offhand panel."
+                    .into(),
             ),
             Some(t) if !paused() => list
                 .into_iter()
@@ -290,9 +290,9 @@ pub fn act(a: &Value, agent: &str) -> Answer {
     let mut res = place.call(&with(a, json!({"cmd":"act"})));
     let mut focus = Focus::Kept;
     if let Place::Window(e) = &place {
-        // Messages are handled later than they are sent. Watch a little longer after them.
-        let sent = |v: &Value| v["route"] == "message" || v["route"] == "win32";
-        let wait = if res.as_ref().is_ok_and(sent) { 90 } else { 0 };
+        // An app reacts, and may activate itself, a little later than the call returns.
+        let quiet = op == "read" || op == "point";
+        let wait = if res.is_ok() && !quiet { 90 } else { 0 };
         focus = unsafe { guard(before, e.h, since, wait) };
     }
     match &mut res {
