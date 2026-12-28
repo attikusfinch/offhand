@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "offhand": {
+      "command": "C:\\Tools\\Offhand\\oh.exe",
+      "args": ["mcp"]
+    }
+  }
+}

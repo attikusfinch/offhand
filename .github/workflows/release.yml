@@ -1,0 +1,26 @@
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+        shell: bash
+      - run: cargo build --release --locked
+      - name: Pack and publish
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory pack | Out-Null
+          Copy-Item target/release/offhand.exe pack/Offhand.exe
+          Copy-Item target/release/oh.exe, LICENSE, README.md, README.ru.md, mcp.example.json pack
+          $zip = "Offhand-$env:GITHUB_REF_NAME-windows-x64.zip"
+          Compress-Archive pack/* $zip
+          gh release create $env:GITHUB_REF_NAME $zip --title "Offhand $env:GITHUB_REF_NAME" --generate-notes

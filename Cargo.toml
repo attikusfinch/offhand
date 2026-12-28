@@ -1,0 +1,75 @@
+[package]
+name = "offhand"
+version = "0.3.0"
+edition = "2021"
+rust-version = "1.87"
+description = "Let AI agents work in Windows apps in the background while your mouse and keyboard stay yours"
+license = "MIT"
+readme = "README.md"
+keywords = ["mcp", "automation", "windows", "ai-agents", "ui-automation"]
+categories = ["accessibility", "development-tools"]
+default-run = "offhand"
+publish = false
+
+[lib]
+name = "offhand_core"
+path = "src/lib.rs"
+
+# The panel, a window application.
+[[bin]]
+name = "offhand"
+path = "src/panel/main.rs"
+
+# The agent module: command line and MCP server.
+[[bin]]
+name = "oh"
+path = "src/oh/main.rs"
+
+[dependencies]
+serde_json = "1"
+windows-core = "0.62"
+windows-numerics = "0.3"
+
+[dependencies.windows]
+version = "0.62"
+features = [
+    "Globalization",
+    "Graphics_Imaging",
+    "Media_Ocr",
+    "Storage_Streams",
+    "Win32_Globalization",
+    "Win32_Graphics_Direct2D_Common",
+    "Win32_Graphics_DirectWrite",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Imaging",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_Storage_Xps",
+    "Win32_System_Com",
+    "Win32_System_DataExchange",
+    "Win32_System_IO",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Ole",
+    "Win32_System_Pipes",
+    "Win32_System_Registry",
+    "Win32_System_RemoteDesktop",
+    "Win32_System_SystemInformation",
+    "Win32_System_TaskScheduler",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+    "Win32_UI_Accessibility",
+    "Win32_UI_Controls",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+]
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+strip = true
+panic = "abort"
+codegen-units = 1
